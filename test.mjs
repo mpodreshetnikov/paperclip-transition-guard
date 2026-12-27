@@ -43,6 +43,7 @@ try {
   assert.equal((await query('select count(*) from companies'))[0].count, '0');
   assert.equal((await query('select count(*) from issues'))[0].count, '0');
   await query(sql('install.sql'));
+  if (process.env.PC_GUARD_UI === '1') await query(sql('display.sql'));
   const company = await request('companies', { name: 'Transition test' });
   const co = 'companies/' + company.id;
   const project = await request(co + '/projects', { name: 'Example', status: 'in_progress' });
@@ -70,6 +71,19 @@ try {
   const create = projectId => request(co + '/issues', { projectId, title: projectId ? 'Protected' : 'Plain', status: 'backlog' });
   const plain = await create(null);
   const issue = await create(project.id);
+  if (process.env.PC_GUARD_UI === '1') {
+    await query(sql('captions.sql').replaceAll(":'project'", "'" + project.id + "'"));
+    const list = await request(co + '/issues', undefined, { method: 'GET' });
+    const info = list.find(row => row.id === issue.id)?.transitionGuard;
+    assert.equal(info.stage, 'queue');
+    assert.deepEqual(info.columns.map(c => c.name), ['queue', 'build', 'review', 'signoff', 'released']);
+    assert.equal(list.find(row => row.id === plain.id).transitionGuard, undefined);
+    for (const view of ['compact', 'index', 'rows']) {
+      const page = await request(co + '/issues?view=' + view, undefined, { method: 'GET' });
+      assert.deepEqual(page.find(row => row.id === issue.id)?.transitionGuard, info);
+    }
+    console.log('PASS scoped board metadata, stage order and captions');
+  }
   const id = issue.id;
   assert.equal(issue.projectId, project.id);
   assert.notEqual(id, plain.id);
@@ -115,6 +129,10 @@ try {
   await patch({ ...signoff, title: 'Changed again' }, { target, denied: /evidence required/ });
   await Promise.all([patch(signoff, { target }), patch(signoff, { target })]);
   assert.equal((await current()).stage, 'signoff');
+  if (process.env.PC_GUARD_UI === '1') {
+    const full = await request(route, undefined, { method: 'GET' });
+    assert.equal(full.transitionGuard.stage, 'signoff');
+  }
   await patch({ status: 'done' }, { denied: /evidence required/ });
   await receipt('released', 'acceptance');
   // A rolled-back transition must not leak a stage, event or notification.

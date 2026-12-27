@@ -15,7 +15,7 @@ A PostgreSQL trigger checks each transition inside the issue write transaction. 
 | review | build | in_progress | reviewer | assignee |
 | signoff | build | in_progress | owner | assignee |
 
-Define your own stages, edges and role bindings in [example.sql](example.sql). Multiple stages can share a native status. Paperclip's board still shows its built-in columns. Inspect the exact stage in `pc_guard.state`. The example deliberately omits cancellation and blocking. Add edges for any recovery paths your team needs.
+Define your own stages, edges and role bindings in [example.sql](example.sql). Multiple stages can share a native status. The optional board view below separates them. The example deliberately omits cancellation and blocking. Add edges for any recovery paths your team needs.
 
 ## Try it on a disposable instance
 
@@ -53,6 +53,23 @@ X-Paperclip-Stage: signoff
 
 Normal authentication and any required run context are omitted above. A same-status write without a target cannot advance a stage. An ambiguous destination requires an explicit stage. Repeating the current stage is a no-op for the workflow.
 
+## Optional board view
+
+The guard works without UI changes by default. To add stage captions and a **Statuses / Stages** switch, use the published static UI served by the same Paperclip server. Keep `board.mjs` next to `preload.mjs`. After installing the guard, run the following once, including when upgrading from v0.1.0.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f display.sql
+# Optional captions and column order for the example project
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v project="$PROJECT_ID" -f captions.sql
+PC_GUARD_UI=1 node --import /path/to/guard/preload.mjs node_modules/@paperclipai/server/dist/index.js
+```
+
+If the runtime uses a separate database role, grant it SELECT on `pc_guard.board`. The server adds `transitionGuard.stage` and `transitionGuard.columns` to protected issue responses. It queries stage data in a batch for the selected issues. The view excludes role bindings, evidence and event history.
+
+Open **Board view**. Cards show the current stage. Choose **Stages** to see configured columns, including empty ones, for projects with at least one visible guarded issue. Issues without workflow metadata stay in native status columns. Stage mode is read-only for dragging. Open the card to use normal Paperclip actions. Switch back to **Statuses** for native drag and drop. All transitions remain subject to the same server checks.
+
+Set `pc_guard.stage.caption` and `position` per project. The initial stage always comes first, followed by position and then stage ID. Refresh the board after changing the configuration. The switch follows the browser language (English or Russian). The optional adapter checks the static server and UI bundle hashes and modifies both in memory. No support for separately hosted frontends or dev-mode Vite. Unset `PC_GUARD_UI` and restart to disable display changes while keeping enforcement.
+
 ## Receipts and events
 
 A trusted verifier reads the issue's revision **before** checking it and inserts a receipt for that exact revision and destination after success. The example below uses psql variables. The reference should identify the reviewed artifact or run.
@@ -79,6 +96,8 @@ Each successful move adds one row to `pc_guard.event` and calls `pg_notify('pc_g
 - For rollback stop writers, back up the database and remove the preload **and** both triggers (`pc_guard_insert`, `pc_guard_update` on `public.issues`) in the same maintenance window. Removing the triggers disables protection. Preserve the schema for audit and reconcile any changes before re-enabling.
 
 ## Integration test
+
+Use `node --test board.test.mjs` for the standalone grouping tests. Set `PC_GUARD_UI=1` on both the server and integration test to include stage metadata checks.
 
 Run on Linux in a **fresh network-isolated disposable instance** with no real data, no external credentials, local-trusted mode and the preload enabled. Use port 32142 on loopback and a fresh migrated database on loopback port 54329. Skip manual schema installation for this test. Run from a directory where Node can resolve the server's `pg` dependency.
 
